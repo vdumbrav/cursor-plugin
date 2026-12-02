@@ -50,6 +50,37 @@ case "$output" in
   *) fail 'relative --git-common-dir was not resolved from the linked worktree' ;;
 esac
 
+# A separate Git directory outside Pugi may not retain a reverse mapping to
+# the primary checkout. Git can list the metadata directory as its main-first
+# record; never treat that path as the checkout or claim standalone status.
+separate_pugi_root="$test_root/Separate Pugi workspace"
+separate_primary="$separate_pugi_root/cursor plugin with spaces"
+separate_git_dir="$test_root/Separate Git metadata with spaces"
+separate_linked="$test_root/separate linked checkout with spaces"
+mkdir -p "$separate_pugi_root/docs"
+printf '# Pugi workspace instructions\nseparate-policy-marker\n' > "$separate_pugi_root/AGENTS.md"
+: > "$separate_pugi_root/docs/CODEX-NAVIGATION-GUIDE.md"
+git clone -q --separate-git-dir="$separate_git_dir" "$primary_checkout" "$separate_primary"
+git -C "$separate_primary" worktree add --detach "$separate_linked" HEAD >/dev/null
+output=$(cd "$separate_linked" && sh "$locator")
+case "$output" in
+  *'No verified Pugi workspace policy found'*) ;;
+  *) fail 'unmapped separate Git metadata path was guessed as a Pugi checkout' ;;
+esac
+case "$output" in
+  *separate-policy-marker*) fail 'separate Git metadata without a checkout mapping was treated as the primary checkout' ;;
+  *) ;;
+esac
+
+# If Git does have an explicit primary checkout mapping, the same separate-dir
+# layout is resolvable even though the metadata directory lives elsewhere.
+git --git-dir="$separate_git_dir" config core.worktree "$separate_primary"
+output=$(cd "$separate_linked" && sh "$locator")
+case "$output" in
+  *separate-policy-marker*) ;;
+  *) fail 'explicit core.worktree mapping was not followed for separate Git metadata' ;;
+esac
+
 # An unrelated organization's AGENTS.md must not be mistaken for Pugi policy.
 foreign_root="$test_root/Other organization"
 foreign_repo="$foreign_root/project"
@@ -58,7 +89,7 @@ printf '# Other organization policy\nforeign-policy-marker\n' > "$foreign_root/A
 git -C "$foreign_repo" init -q
 output=$(cd "$foreign_repo" && sh "$locator")
 case "$output" in
-  *'No Pugi workspace policy found'*) ;;
+  *'No verified Pugi workspace policy found'*) ;;
   *) fail 'standalone checkout under a foreign AGENTS.md did not use fallback' ;;
 esac
 case "$output" in
@@ -68,4 +99,6 @@ esac
 
 printf 'PASS: linked worktree with spaces finds Pugi policy\n'
 printf 'PASS: relative common-dir resolves from linked worktree\n'
-printf 'PASS: standalone checkout ignores unrelated ancestor AGENTS.md\n'
+printf 'PASS: unmapped separate Git metadata falls back without guessing a checkout\n'
+printf 'PASS: explicit core.worktree mapping resolves the separate-dir checkout\n'
+printf 'PASS: checkout under foreign AGENTS.md uses unverified-policy fallback\n'
